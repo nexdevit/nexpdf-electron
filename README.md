@@ -4,7 +4,7 @@
 > The NexPDF engine it calls is proprietary and distributed separately as binaries; viewing works
 > without a key, and every other feature needs a NexPDF license key. The engine for each release is
 > attached to this repository's [Releases](../../releases). Synced from the NexPDF source tree at
-> commit `1fafee2`.
+> commit `6b89202`.
 
 
 The complete NexPDF reader and editor in a desktop window. The engine runs as a native helper process on a random loopback port (`127.0.0.1` only), and a `BrowserWindow` shows the same UI as the web viewer: annotations, forms, signatures, redaction, page organiser, assistant and comments.
