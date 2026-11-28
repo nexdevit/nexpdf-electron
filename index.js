@@ -8,6 +8,7 @@
  */
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const EXE = process.platform === 'win32' ? 'nexpdf-webviewer.exe' : 'nexpdf-webviewer';
@@ -28,21 +29,41 @@ function findBinary(explicit) {
 }
 
 /**
+ * The engine reads NEXPDF_UI_CONFIG as a file path. An object, or a string holding JSON, is written
+ * to a private temporary file; any other string is taken as the path of a JSON file.
+ * @returns {{ file: string, cleanup: () => void }}
+ */
+function uiConfigFile(uiConfig) {
+  if (typeof uiConfig === 'string' && !uiConfig.trimStart().startsWith('{')) {
+    return { file: path.resolve(uiConfig), cleanup: () => {} };
+  }
+  const json = typeof uiConfig === 'string' ? uiConfig : JSON.stringify(uiConfig);
+  JSON.parse(json); // fail here, not silently in the engine
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexpdf-'));
+  const file = path.join(dir, 'ui-config.json');
+  fs.writeFileSync(file, json, { mode: 0o600 });
+  return { file, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
  * Starts the NexPDF engine.
  * @returns {Promise<{url: string, port: number, process: import('child_process').ChildProcess, close: () => void}>}
  */
-function startEngine({ binary, license, uiConfig, file, env } = {}) {
+async function startEngine({ binary, license, uiConfig, file, password, env } = {}) {
   const exe = findBinary(binary);
   const childEnv = { ...process.env, ...env, NEXPDF_ADDR: '127.0.0.1:0' };
   if (license) childEnv.NEXPDF_LICENSE = license;
-  if (file) childEnv.NEXPDF_FILE = path.resolve(file);
-  if (uiConfig) childEnv.NEXPDF_UI_CONFIG = typeof uiConfig === 'string' ? uiConfig : JSON.stringify(uiConfig);
+  // The engine opens NEXPDF_FILE without a password; encrypted files are uploaded once it runs.
+  if (file && password == null) childEnv.NEXPDF_FILE = path.resolve(file);
+  const config = uiConfig ? uiConfigFile(uiConfig) : null;
+  if (config) childEnv.NEXPDF_UI_CONFIG = config.file;
   const child = spawn(exe, [], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  return new Promise((resolve, reject) => {
+  const engine = await new Promise((resolve, reject) => {
     let out = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('NexPDF engine did not start in time')); }, 15000);
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`NexPDF engine exited (${code}): ${out.trim()}`)); });
+    const fail = (e) => { clearTimeout(timer); if (config) config.cleanup(); reject(e); };
+    const timer = setTimeout(() => { child.kill(); fail(new Error('NexPDF engine did not start in time')); }, 15000);
+    child.on('error', fail);
+    child.on('exit', (code) => fail(new Error(`NexPDF engine exited (${code}): ${out.trim()}`)));
     child.stderr.on('data', (d) => { out += d; });
     child.stdout.on('data', (d) => {
       out += d;
@@ -50,20 +71,38 @@ function startEngine({ binary, license, uiConfig, file, env } = {}) {
       if (!m) return;
       clearTimeout(timer);
       child.removeAllListeners('exit');
+      child.once('exit', () => config && config.cleanup()); // the engine reads the file per request
       const url = m[1];
       resolve({ url, port: Number(new URL(url).port), process: child, close: () => { if (!child.killed) child.kill(); } });
     });
   });
+  if (file && password != null) {
+    try {
+      await openDocument(engine, fs.readFileSync(file), file, { password });
+    } catch (e) {
+      engine.close();
+      throw e;
+    }
+  }
+  return engine;
 }
 
-/** Opens `bytes` (Buffer/Uint8Array) in a running engine. */
-async function openDocument(engine, bytes, fileName = 'document.pdf') {
-  const res = await fetch(`${engine.url}/api/upload`, {
-    method: 'POST',
-    headers: { 'X-Filename': encodeURIComponent(path.basename(fileName)) },
-    body: bytes,
-  });
-  if (!res.ok) throw new Error(`could not open ${fileName}: HTTP ${res.status}`);
+/**
+ * Opens `bytes` (Buffer/Uint8Array) in a running engine. `options.password` opens an encrypted PDF.
+ * A missing or wrong password rejects with an error whose `passwordRequired` is true.
+ */
+async function openDocument(engine, bytes, fileName = 'document.pdf', options = {}) {
+  const headers = { 'X-Filename': encodeURIComponent(path.basename(fileName)) };
+  if (options.password != null) headers['X-Password'] = encodeURIComponent(options.password);
+  const res = await fetch(`${engine.url}/api/upload`, { method: 'POST', headers, body: bytes });
+  if (!res.ok) {
+    const reply = await res.json().catch(() => ({}));
+    const err = new Error(`could not open ${fileName}: ${reply.error || `HTTP ${res.status}`}`);
+    err.status = res.status;
+    err.passwordRequired = res.status === 401 || reply.password_required === true;
+    err.wrongPassword = reply.wrong_password === true;
+    throw err;
+  }
 }
 
 /** The current document (with all edits) as PDF bytes. */
@@ -78,7 +117,9 @@ async function documentBytes(engine) {
  *
  * @param {object} [options]
  * @param {string} [options.file] PDF (or image / Office file) to open.
- * @param {object|string} [options.config] Shared UI configuration (see sdks/ui-config).
+ * @param {string} [options.password] Password of `options.file`, when it is encrypted.
+ * @param {object|string} [options.config] Shared UI configuration (see sdks/ui-config): an object,
+ *   JSON text, or the path of a JSON file.
  * @param {string} [options.license] License key or path to the XML license file.
  * @param {string} [options.binary] Path to the nexpdf-webviewer engine.
  * @param {boolean} [options.menu=true] Install File menu items (Open, Save As).
@@ -86,7 +127,7 @@ async function documentBytes(engine) {
  */
 async function openPdfWindow(options = {}) {
   const { BrowserWindow, Menu, dialog, shell, app } = require('electron');
-  const engine = await startEngine({ binary: options.binary, license: options.license, uiConfig: options.config, file: options.file });
+  const engine = await startEngine({ binary: options.binary, license: options.license, uiConfig: options.config, file: options.file, password: options.password });
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -109,8 +150,8 @@ async function openPdfWindow(options = {}) {
   const api = {
     window: win,
     engine,
-    async open(file) {
-      await openDocument(engine, fs.readFileSync(file), file);
+    async open(file, openOptions = {}) {
+      await openDocument(engine, fs.readFileSync(file), file, openOptions);
       win.webContents.reload();
     },
     async save(file) {

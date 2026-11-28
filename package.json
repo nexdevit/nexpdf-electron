@@ -1,6 +1,6 @@
 {
   "name": "@nexdevit/nexpdf-electron",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "NexPDF for Electron: the complete NexPDF reader and editor in a desktop window, powered by the native NexPDF engine",
   "main": "index.js",
   "types": "index.d.ts",
