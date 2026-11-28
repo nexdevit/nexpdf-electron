@@ -3,7 +3,7 @@
 > This repository holds the open-source (MIT) bindings and viewer components of **NexPDF**, a commercial PDF SDK.
 > The NexPDF engine it calls is proprietary and distributed separately as binaries; viewing works
 > without a key, and every other feature needs a NexPDF license key. Synced from the NexPDF source
-> tree at commit `75cef4a`.
+> tree at commit `f43c339`.
 
 
 The complete NexPDF reader and editor in a desktop window. The engine runs as a native helper process on a random loopback port (`127.0.0.1` only), and a `BrowserWindow` shows the same UI as the web viewer: annotations, forms, signatures, redaction, page organiser, assistant and comments.
