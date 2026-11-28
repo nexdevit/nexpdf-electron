@@ -1,0 +1,17 @@
+{
+  "name": "@nexpdf/electron",
+  "version": "0.1.0",
+  "description": "NexPDF for Electron: the complete NexPDF reader and editor in a desktop window, powered by the native NexPDF engine",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md", "bin/"],
+  "scripts": {
+    "demo": "electron demo/main.js",
+    "test": "node test/server.test.js"
+  },
+  "peerDependencies": {
+    "electron": ">=28"
+  },
+  "engines": { "node": ">=18" },
+  "license": "SEE LICENSE IN LICENSE"
+}
