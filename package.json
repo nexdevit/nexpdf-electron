@@ -1,17 +1,43 @@
 {
   "name": "@nexdevit/nexpdf-electron",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "description": "NexPDF for Electron: the complete NexPDF reader and editor in a desktop window, powered by the native NexPDF engine",
+  "homepage": "https://nexpdf.dev",
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "README.md", "bin/"],
+  "files": [
+    "index.js",
+    "document.js",
+    "signing.js",
+    "sync.js",
+    "preload.js",
+    "index.d.ts",
+    "README.md",
+    "bin/"
+  ],
   "scripts": {
     "demo": "electron demo/main.js",
-    "test": "node test/server.test.js"
+    "test": "node test/server.test.js && node test/document.test.js && node --test test/signing-policy.test.js test/start-engine.test.js test/api.test.js test/signing.test.js test/tsa.test.js test/sync.test.js"
+  },
+  "dependencies": {
+    "@nexdevit/nexpdf-node": "^1.1.1"
   },
   "peerDependencies": {
     "electron": ">=28"
   },
-  "engines": { "node": ">=18" },
-  "license": "SEE LICENSE IN LICENSE"
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./preload": "./preload.js",
+    "./document": "./document.js",
+    "./signing": "./signing.js",
+    "./sync": "./sync.js",
+    "./package.json": "./package.json"
+  }
 }

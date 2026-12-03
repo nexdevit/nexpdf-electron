@@ -60,21 +60,37 @@ async function startEngine({ binary, license, uiConfig, file, password, env } = 
   const child = spawn(exe, [], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const engine = await new Promise((resolve, reject) => {
     let out = '';
-    const fail = (e) => { clearTimeout(timer); if (config) config.cleanup(); reject(e); };
-    const timer = setTimeout(() => { child.kill(); fail(new Error('NexPDF engine did not start in time')); }, 15000);
-    child.on('error', fail);
-    child.on('exit', (code) => fail(new Error(`NexPDF engine exited (${code}): ${out.trim()}`)));
-    child.stderr.on('data', (d) => { out += d; });
-    child.stdout.on('data', (d) => {
+    // Only the SDK's own listeners are removed once the engine said where it runs (or failed): the
+    // host's 'exit' / 'error' listeners on `process`, added after we return, are none of our business.
+    const onError = (e) => fail(e);
+    const onExit = (code) => fail(new Error(`NexPDF engine exited (${code}): ${out.trim()}`));
+    const onStderr = (d) => { out += d; };
+    const onStdout = (d) => {
       out += d;
       const m = /running at (http:\/\/[^\s]+)/.exec(out);
       if (!m) return;
       clearTimeout(timer);
-      child.removeAllListeners('exit');
+      detach();
       child.once('exit', () => config && config.cleanup()); // the engine reads the file per request
       const url = m[1];
       resolve({ url, port: Number(new URL(url).port), process: child, close: () => { if (!child.killed) child.kill(); } });
-    });
+    };
+    const detach = () => {
+      child.off('error', onError);
+      child.off('exit', onExit);
+      child.stdout.off('data', onStdout);
+      child.stderr.off('data', onStderr);
+      // Nobody reads the pipes any more: let them drain so a chatty engine never blocks on a full pipe.
+      child.stdout.resume();
+      child.stderr.resume();
+      out = '';
+    };
+    const fail = (e) => { clearTimeout(timer); detach(); if (config) config.cleanup(); reject(e); };
+    const timer = setTimeout(() => { child.kill(); fail(new Error('NexPDF engine did not start in time')); }, 15000);
+    child.on('error', onError);
+    child.on('exit', onExit);
+    child.stderr.on('data', onStderr);
+    child.stdout.on('data', onStdout);
   });
   if (file && password != null) {
     try {
@@ -201,4 +217,8 @@ async function openPdfWindow(options = {}) {
   return api;
 }
 
-module.exports = { openPdfWindow, startEngine, openDocument, documentBytes, findBinary };
+const { documents, openDocumentFile } = require('./document');
+const { handleSigning, setTsaCallback, getTsaCallback, withTsa } = require('./signing');
+const { openSync, handleSync } = require('./sync');
+
+module.exports = { openPdfWindow, startEngine, openDocument, documentBytes, findBinary, documents, openDocumentFile, handleSigning, setTsaCallback, getTsaCallback, withTsa, openSync, handleSync };
